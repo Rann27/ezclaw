@@ -49,6 +49,19 @@
           "Konteks 1M token, output maksimal 384K (halaman harga DeepSeek, diperiksa 2026-10-18)."
         ]
       }
+    },
+    {
+      "endpoint": "deepseek",
+      "model": "^deepseek-flash",
+      "patch": {
+        "inputModalities": [
+          "text",
+          "image"
+        ],
+        "notes": [
+          "deepseek-flash menerima gambar (V4.1 Flash). deepseek-v4-pro tidak."
+        ]
+      }
     }
   ]
 }

@@ -113,6 +113,10 @@ export async function startMockProvider(port = 0): Promise<MockProvider> {
       return res.end();
     }
 
+    if (req.method === "GET" && path === "/v1/language-models") {
+      // xAI: the chat models with what they accept, matched by id or alias.
+      return json(200, { models: [{ id: "echo-vision", aliases: ["echo"], input_modalities: ["text", "image"], output_modalities: ["text"] }, { id: "think", aliases: [], input_modalities: ["text"], output_modalities: ["text"] }] });
+    }
     if (req.method === "GET" && path === "/v1/models") {
       return json(200, { object: "list", data: [{ id: "echo" }, { id: "think" }, { id: "tags" }, { id: "reject-top_p" }, { id: "slow" }, { id: "midfail" }, { id: "markdown" }, { id: "composer-json" }, ...Object.keys(SCRIPTS).map((id) => ({ id }))] });
     }

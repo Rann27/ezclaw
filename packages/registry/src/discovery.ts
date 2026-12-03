@@ -380,6 +380,28 @@ function parseExperiential(item: Json): DiscoveredModel | null {
 const NANO = 1_000_000_000;
 
 /**
+ * xAI's /v1/models lists ids only; /v1/language-models adds what each chat model accepts. Matches by id
+ * or alias, and sets only the input modalities, so presets keep deciding everything else.
+ */
+export function enrichXai(found: DiscoveredModel[], languageModels: unknown): DiscoveredModel[] {
+  const root = asRecord(languageModels);
+  const list = asArray(root?.models ?? root?.data);
+  const byId = new Map<string, Modality[]>();
+  for (const entry of list) {
+    const e = asRecord(entry);
+    const id = asString(e?.id);
+    if (!e || !id) continue;
+    const input: Modality[] = ["text"];
+    if (asArray(e.input_modalities).includes("image")) input.push("image");
+    for (const name of [id, ...asArray(e.aliases).filter((a): a is string => typeof a === "string")]) byId.set(name, input);
+  }
+  return found.map((d) => {
+    const input = d.kind === "text" ? byId.get(d.modelId) : undefined;
+    return input ? { ...d, patch: { ...d.patch, inputModalities: input } } : d;
+  });
+}
+
+/**
  * Merges catalog entries ({ model, providers } from /api/models) into the models the key lists.
  * Models missing from the catalog keep what /v1/models said.
  */

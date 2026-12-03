@@ -1,7 +1,7 @@
 import { buildChatRequest, resolveProfile, type ChatParams } from "@ezclaw/core";
 import { describe, expect, it } from "vitest";
 import { ENDPOINT_PRESETS, getEndpointPreset, profileFamily } from "./catalog.js";
-import { DiscoveryParseError, enrichExperiential, listPath, parseModelList } from "./discovery.js";
+import { DiscoveryParseError, enrichExperiential, enrichXai, listPath, parseModelList } from "./discovery.js";
 import { PRESET_FILES, matchPresets } from "./presets.js";
 
 const hello = [{ role: "user" as const, parts: [{ type: "text" as const, text: "halo" }] }];
@@ -355,5 +355,25 @@ describe("Experiential Labs discovery", () => {
   it("has a preset on the documented host", () => {
     expect(getEndpointPreset("experiential")).toMatchObject({ baseUrl: "https://api.experientiallabs.ai/v1", discovery: "experiential", auth: { type: "bearer" } });
     expect(listPath("experiential")).toBe("/models");
+  });
+});
+
+describe("image input", () => {
+  it("DeepSeek: flash reads images, v4-pro does not", () => {
+    const inputOf = (modelId: string) => resolveProfile({ protocol: "openai-chat", presets: matchPresets("deepseek", modelId).corrections }).profile.inputModalities;
+    expect(inputOf("deepseek-flash")).toEqual(["text", "image"]);
+    expect(inputOf("deepseek-v4-pro")).toEqual(["text"]);
+  });
+
+  it("xAI: input modalities come from /language-models by id or alias", () => {
+    const found = parseModelList("openai", { data: [{ id: "grok-4.7" }, { id: "grok-build-0.1" }, { id: "grok-latest" }] });
+    const out = enrichXai(found, { models: [{ id: "grok-4.7", aliases: ["grok-latest"], input_modalities: ["text", "image"] }, { id: "grok-build-0.1", aliases: [], input_modalities: ["text"] }] });
+    expect(out.map((m) => [m.modelId, m.patch.inputModalities])).toEqual([
+      ["grok-4.7", ["text", "image"]],
+      ["grok-build-0.1", ["text"]],
+      ["grok-latest", ["text", "image"]],
+    ]);
+    // An unreadable list changes nothing.
+    expect(enrichXai(found, null)).toEqual(found);
   });
 });

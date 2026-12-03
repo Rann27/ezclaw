@@ -34,6 +34,7 @@ import {
   matchPresets,
   parseModelList,
   parseOpenRouterVideos,
+  enrichXai,
   PRESET_FILES,
   profileFamily,
   selectableFamilies,
@@ -56,9 +57,9 @@ const DISCOVERY_TIMEOUT_MS = 20_000;
 const MAX_MODELS_PER_ENDPOINT = 5000;
 /**
  * Bump when discovery starts finding models it missed before (e.g. 2: Venice image/edit and
- * OpenRouter image models; 3: Venice multi-edit and style-reference limits; 4: video models; 5: Venice "adaptive" ratio). On start, endpoints that connected earlier reload their lists once.
+ * OpenRouter image models; 3: Venice multi-edit and style-reference limits; 4: video models; 5: Venice "adaptive" ratio; 6: xAI image input). On start, endpoints that connected earlier reload their lists once.
  */
-export const DISCOVERY_VERSION = 5;
+export const DISCOVERY_VERSION = 6;
 const DISCOVERY_VERSION_KEY = "_discoveryVersion";
 
 export interface ResolvedModel {
@@ -341,6 +342,7 @@ export class RegistryService {
         try {
           discovered = parseModelList(parser, JSON.parse(text));
           if (parser === "experiential") discovered = enrichExperiential(discovered, await this.experientialCatalog(row.baseUrl));
+          if (row.presetId === "xai" || /\/\/api\.x\.ai\b/i.test(row.baseUrl)) discovered = enrichXai(discovered, await this.xaiLanguageModels(row, key));
           if (parser === "openrouter") discovered = [...discovered, ...(await this.openrouterVideos(row, key))];
         } catch (err) {
           failure = err instanceof DiscoveryParseError ? err.message : "Respons daftar model bukan JSON.";
@@ -370,6 +372,20 @@ export class RegistryService {
     const message = failure ?? "Gagal memuat daftar model.";
     record(false, message);
     return { ok: false, message, modelCount: this.modelCount(id), usedSuggestions: false };
+  }
+
+  /** xAI's chat models with their input modalities; null when the list cannot be read. */
+  private async xaiLanguageModels(row: EndpointRow, key: string | null): Promise<unknown> {
+    try {
+      const res = await this.fetchImpl(joinUrl(row.baseUrl, "/language-models"), {
+        method: "GET",
+        headers: buildHeaders(this.connectionFor(row), key, "application/json"),
+        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      });
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    }
   }
 
   /** OpenRouter lists video models on their own path; an empty list when it cannot be read. */
