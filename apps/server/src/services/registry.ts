@@ -43,7 +43,7 @@ import {
 } from "@ezclaw/registry";
 import { and, count, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { endpoints, models, settings } from "../db/schema.js";
+import { endpoints, models, settings, threads } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { ChatGptAuth } from "../provider/chatgptAuth.js";
 import { buildHeaders, joinUrl, keyLast4, networkError, parseProviderError, ProviderError, type ConnectionInfo } from "../provider/http.js";
@@ -82,11 +82,14 @@ export class RegistryService {
     this.chatgpt = new ChatGptAuth(secrets, fetchImpl);
   }
 
+  /** Checks an endpoint EZClaw runs itself; set by the service that runs it. */
+  testManaged: ((endpointId: string) => { ok: boolean; message: string }) | null = null;
+
   /* ---------------------------------------------------------------- catalog */
 
   catalog(): CatalogResponse {
     return {
-      presets: ENDPOINT_PRESETS.map((p) => ({
+      presets: ENDPOINT_PRESETS.filter((p) => !p.managed).map((p) => ({
         id: p.id,
         name: p.name,
         kind: p.kind,
@@ -221,8 +224,14 @@ export class RegistryService {
     return this.getEndpoint(id);
   }
 
+  /** Threads let go of models about to be removed: the column was added without an ON DELETE action. */
+  detachThreads(modelRowIds: string[]): void {
+    if (modelRowIds.length) this.db.update(threads).set({ modelRowId: null }).where(inArray(threads.modelRowId, modelRowIds)).run();
+  }
+
   deleteEndpoint(id: string): void {
     this.endpointRow(id);
+    this.db.update(threads).set({ modelRowId: null }).where(inArray(threads.modelRowId, this.db.select({ id: models.id }).from(models).where(eq(models.endpointId, id)))).run();
     this.db.delete(endpoints).where(eq(endpoints.id, id)).run();
     this.secrets.delete(secretId(id));
     this.chatgpt.forget(id);
@@ -313,6 +322,12 @@ export class RegistryService {
     const preset = getEndpointPreset(row.presetId);
     const record = (ok: boolean, message: string) =>
       this.db.update(endpoints).set({ lastTestAt: new Date(), lastTestOk: ok, lastTestMessage: message }).where(eq(endpoints.id, id)).run();
+
+    if (preset?.managed && this.testManaged) {
+      const { ok, message } = this.testManaged(id);
+      record(ok, message);
+      return { ok, message, modelCount: this.modelCount(id), usedSuggestions: false };
+    }
 
     const needsKey = row.authType !== "none";
     if (needsKey && !this.hasCredential(row)) {

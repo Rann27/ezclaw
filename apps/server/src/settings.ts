@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, settingsSchema, type Settings, type SettingsPatch } from "@ezclaw/core";
+import { eq } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { settings } from "./db/schema.js";
 
@@ -17,11 +18,16 @@ export function getSettings(db: Db): Settings {
   return result;
 }
 
-export function updateSettings(db: Db, patch: SettingsPatch): Settings {
+export function updateSettings(db: Db, patch: SettingsPatch & Pick<Partial<Settings>, "localImage">): Settings {
   const now = new Date();
   db.transaction((tx) => {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
+      // The column cannot hold null, and null is the default of every setting that allows it.
+      if (value === null) {
+        tx.delete(settings).where(eq(settings.key, key)).run();
+        continue;
+      }
       tx.insert(settings)
         .values({ key, value, updatedAt: now })
         .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: now } })

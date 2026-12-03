@@ -551,6 +551,8 @@
   .video-progress { width: min(18rem, 80%); height: 4px; overflow: hidden; border-radius: 2px; background: var(--line); }
   .video-progress > span { display: block; height: 100%; background: var(--brand-strong); }
   .video-progress-indeterminate { width: 30%; transform: translateX(115%); animation: video-sweep 1.6s var(--ease) 3; }
+  .img-progress { width: 8rem; height: 3px; overflow: hidden; border-radius: 2px; background: var(--line-strong); }
+  .img-progress > span { display: block; height: 100%; background: var(--brand); transition: width var(--t-base) var(--ease); }
   .video-result { width: 100%; max-width: 40rem; max-height: 70vh; border-radius: var(--r-md); background: #000; }
   .composer-toolbar { padding-top: 6px; border-top: 1px solid var(--line); }
   .composer-hint { display: block; padding: 4px 4px 0; color: var(--text-3); font-size: 12px; line-height: 1.45; }

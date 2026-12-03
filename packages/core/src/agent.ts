@@ -88,7 +88,7 @@ export type RunEvent =
   | { type: "context"; usedTokens: number; windowTokens: number | null }
   | { type: "compaction"; before: number; after: number }
   /** One image of an image run changed state. Failed slots carry their reason. */
-  | { type: "image_slot"; index: number; status: "queued" | "running" | "done" | "error"; assetId?: string; seed?: number; error?: string }
+  | { type: "image_slot"; index: number; status: "queued" | "running" | "done" | "error"; assetId?: string; seed?: number; error?: string; /** 0 to 100, from engines that report it. */ progress?: number; detail?: string }
   /** The Prompt Composer turned the conversation into the prompt that is sent. */
   | { type: "composed"; prompt: string; useLastImage: boolean }
   /** A video job moved on. `progress` is 0 to 100 when the provider reports it; `etaMs` is its estimate of the total time. */

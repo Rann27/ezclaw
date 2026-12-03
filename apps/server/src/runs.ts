@@ -189,6 +189,7 @@ export class RunManager {
     const pending = [...this.runs.values()].filter((r) => !r.done);
     for (const run of pending) this.stop(run.id);
     await Promise.allSettled(pending.map((r) => r.finished));
+    this.agent.localImage?.stop();
   }
 
   resolveApproval(runId: string, approvalId: string, decision: Decision): boolean {

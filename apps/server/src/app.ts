@@ -39,6 +39,9 @@ import {
   type DirListResponse,
   sendImageSchema,
   sendVideoSchema,
+  localImageConfigSchema,
+  type LocalImageDetected,
+  type LocalImageStatus,
   videoQuoteSchema,
   type VideoQuoteResponse,
   sendMessageSchema,
@@ -115,7 +118,7 @@ function webEntry(distDir: string): string | null {
 }
 
 export function createApp({ config, db, dbPath, startedAt, services }: AppDeps) {
-  const { registry, runs, chat, secrets, harness, rules, assets, image, video, memory, checkpoints, processes, mcp, skills } = services;
+  const { registry, runs, chat, secrets, harness, rules, assets, image, video, localImage, memory, checkpoints, processes, mcp, skills } = services;
   const app = new Hono();
   app.use("*", hostGuard(config.allowedHosts));
   app.use("*", securityHeaders);
@@ -245,6 +248,17 @@ export function createApp({ config, db, dbPath, startedAt, services }: AppDeps) 
   api.post("/threads/:id/videos", async (c) => {
     const input = sendVideoSchema.parse(await readJson(c.req.raw));
     return c.json(video.send(c.req.param("id"), input), 201);
+  });
+
+  /* ------------------------------------------------------------- local image */
+  api.get("/local-image", (c) => c.json<LocalImageStatus>(localImage.status()));
+  api.post("/local-image/detect", async (c) => c.json<LocalImageDetected>(localImage.detect(localImageConfigSchema.parse(await readJson(c.req.raw)))));
+  api.put("/local-image", async (c) => c.json<LocalImageStatus>(localImage.save(localImageConfigSchema.parse(await readJson(c.req.raw)))));
+  api.delete("/local-image", (c) => c.json<LocalImageStatus>(localImage.remove()));
+  api.post("/local-image/stop", (c) => {
+    if (localImage.status().running?.busy) throw new HttpError(409, "engine_busy", "Mesin sedang membuat gambar. Tekan Stop di thread-nya dulu.");
+    localImage.stop();
+    return c.json<LocalImageStatus>(localImage.status());
   });
 
   /* ------------------------------------------------------------------ assets */

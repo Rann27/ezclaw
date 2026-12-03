@@ -29,9 +29,13 @@ export interface EndpointPreset {
   notes?: string[];
   /** Signs in with an account instead of taking a key. */
   login?: "chatgpt";
+  /** Set up by EZClaw on its own settings page, so it is not offered in the endpoint dialog. */
+  managed?: boolean;
   /** Body fields the provider refuses outright; never sent, whatever the params say. */
   forbiddenBody?: string[];
 }
+
+export const LOCAL_IMAGE_PRESET_ID = "sdcpp";
 
 const bearer: AuthSpec = { type: "bearer" };
 
@@ -262,6 +266,18 @@ export const ENDPOINT_PRESETS: EndpointPreset[] = [
     auth: { type: "none" },
     needsKey: false,
     discovery: "openai",
+  },
+  {
+    id: LOCAL_IMAGE_PRESET_ID,
+    name: "Gambar lokal",
+    kind: "local",
+    protocol: "openai-chat",
+    // Never called at this address: the engine gets a free port each time it starts.
+    baseUrl: "http://127.0.0.1:7869",
+    auth: { type: "none" },
+    needsKey: false,
+    discovery: "openai",
+    managed: true,
   },
 ];
 

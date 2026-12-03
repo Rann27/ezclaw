@@ -1,8 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import {
   chatImageBody,
   dashscopeRoot,
   dashscopeSubmitBody,
+  localImageBody,
+  localImageSize,
   openaiImagesEditFields,
   openaiImagesGenerateBody,
   openrouterImagesBody,
@@ -18,6 +20,7 @@ import {
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { requestLogs } from "../db/schema.js";
+import type { EngineLease } from "../services/localImage.js";
 import type { RegistryService } from "../services/registry.js";
 import { fromDataUrl, sniffImage, toDataUrl } from "../services/imageInfo.js";
 import { buildHeaders, joinUrl, networkError, parseProviderError, ProviderError, redactHeaders, type ConnectionInfo } from "./http.js";
@@ -45,6 +48,8 @@ export interface ImageCallDeps {
   fetchImpl: typeof fetch;
   /** Wait between polls of an async task. Tests shorten it. */
   pollMs?: number;
+  /** Starts and shares EZClaw's own image engine (wire sdcpp-local). */
+  localImage?: { acquire(modelId: string, signal: AbortSignal): Promise<EngineLease> };
 }
 
 export interface ImageCallArgs {
@@ -62,7 +67,7 @@ export interface ImageCallArgs {
   edit?: boolean;
   /** Called once per finished image; returns the id of the saved asset. */
   onImage: (index: number, image: GeneratedImage) => string | Promise<string>;
-  onSlot: (index: number, status: "running" | "done" | "error", extra?: { seed?: number; error?: string; assetId?: string }) => void;
+  onSlot: (index: number, status: "running" | "done" | "error", extra?: { seed?: number; error?: string; assetId?: string; progress?: number; detail?: string }) => void;
   onNote: (text: string) => void;
 }
 
@@ -268,6 +273,8 @@ async function venice(ctx: HttpCtx, body: ImageBodyInput, editing: boolean): Pro
 
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
+    // An already aborted signal never fires its event again.
+    if (signal.aborted) return reject(signal.reason ?? new Error("aborted"));
     const t = setTimeout(resolve, ms);
     signal.addEventListener(
       "abort",
@@ -304,6 +311,108 @@ async function dashscope(ctx: HttpCtx, body: ImageBodyInput): Promise<Buffer[]> 
     }
   }
   throw new ProviderError("Task DashScope belum selesai setelah 10 menit.");
+}
+
+const LOCAL_STAGES: Record<string, string> = {
+  queued: "Menunggu giliran",
+  waiting: "Menunggu giliran",
+  preparing: "Memuat model",
+  conditioning: "Membaca prompt",
+  sampling: "Melukis",
+  vae_encode: "Membaca gambar sumber",
+  vae_decode: "Menyusun gambar akhir",
+  encoding: "Menyimpan",
+};
+const MAX_LOCAL_SEED = 2 ** 31 - 1;
+
+/**
+ * The noise seed of a local edit. Reusing the seed that made the source picture ruins the result
+ * (contrast and sharpness jump everywhere), so the shown seed is mixed with the source's own content:
+ * still repeatable for the same source, never equal to the seed behind it.
+ */
+export function localEditSeed(seed: number, source: Buffer): number {
+  return createHash("sha256").update(String(seed)).update(source).digest().readUInt32BE(0) & MAX_LOCAL_SEED;
+}
+
+/** One picture on EZClaw's own engine: submit, follow its progress, and cancel it there when the owner stops. */
+async function localEngine(ctx: HttpCtx, body: ImageBodyInput, seed: number, slot: number): Promise<Buffer> {
+  const { args, deps } = ctx;
+  if (!deps.localImage) throw new ProviderError("Mesin gambar lokal tidak tersedia.");
+  args.onSlot(slot, "running", { detail: "Menyiapkan mesin" });
+  const lease = await deps.localImage.acquire(body.modelId, args.signal);
+  let handedOver = false;
+  try {
+    const source = args.edit && args.references[0] ? sniffImage(args.references[0].bytes) : null;
+    const size = localImageSize(body.params, source?.width && source.height ? { width: source.width, height: source.height } : null);
+    const first = args.references[0];
+    const json = localImageBody({ ...body, ...size, seed: first ? localEditSeed(seed, first.bytes) : seed });
+    const auth = { authorization: `Bearer ${lease.key}` };
+    const local: HttpCtx = { ...ctx, apiKey: lease.key, conn: { ...ctx.conn, baseUrl: lease.baseUrl, authType: "bearer" } };
+    const id = (await readJson(await send(local, "POST", `${lease.baseUrl}/sdcpp/v1/img_gen`, { json }))).id;
+    ctx.attempt = local.attempt;
+    if (typeof id !== "string") throw new ProviderError("Mesin gambar lokal tidak mengembalikan ID job.");
+    const url = `${lease.baseUrl}/sdcpp/v1/jobs/${encodeURIComponent(id)}`;
+    const job = async (): Promise<Record<string, unknown> | null> => {
+      const res = await deps.fetchImpl(url, { headers: auth, signal: AbortSignal.timeout(30_000) });
+      return res.ok ? asRecord(await res.json()) : null;
+    };
+
+    let shown = "";
+    let misses = 0;
+    for (;;) {
+      try {
+        await sleep(deps.pollMs ?? 700, args.signal);
+      } catch (err) {
+        handedOver = true;
+        // The engine stops at its next checkpoint; the card is only free after that.
+        void (async () => {
+          await deps.fetchImpl(`${url}/cancel`, { method: "POST", headers: auth });
+          for (let i = 0; i < 240; i++) {
+            const status = (await job())?.status;
+            if (status !== "generating" && status !== "queued") return;
+            await new Promise((r) => setTimeout(r, 500));
+          }
+        })()
+          .catch(() => {})
+          .finally(lease.release);
+        throw err;
+      }
+      let state: Record<string, unknown> | null = null;
+      try {
+        state = await job();
+      } catch {
+        // Looked at below: either a hiccup or a dead engine.
+      }
+      const died = lease.failure();
+      if (died) throw new ProviderError(`Mesin gambar lokal berhenti di tengah jalan: ${died}`);
+      if (!state) {
+        if (++misses > 20) throw new ProviderError("Mesin gambar lokal tidak menjawab lagi.");
+        continue;
+      }
+      misses = 0;
+      if (state.status === "completed") {
+        const b64 = asRecord(asArray(asRecord(state.result)?.images)[0])?.b64_json;
+        if (typeof b64 !== "string") throw new ProviderError("Mesin gambar lokal selesai tanpa gambar.");
+        return requireImage(Buffer.from(b64, "base64"), "Mesin lokal");
+      }
+      if (state.status === "failed" || state.status === "cancelled") {
+        const message = asRecord(state.error)?.message;
+        throw new ProviderError(`Mesin gambar lokal gagal: ${typeof message === "string" ? message : "tanpa keterangan"}. Kalau VRAM penuh, turunkan resolusi atau tutup program lain yang memakai GPU.`);
+      }
+      const p = asRecord(state.progress);
+      const stage = typeof p?.stage === "string" ? p.stage : "";
+      const done = typeof p?.completed === "number" ? p.completed : null;
+      const total = typeof p?.total === "number" && p.total > 0 ? p.total : null;
+      const counted = stage === "sampling" && done !== null && total !== null;
+      const detail = `${LOCAL_STAGES[stage] ?? "Memproses"}${counted ? ` ${done}/${total}` : ""}`;
+      if (detail !== shown) {
+        shown = detail;
+        args.onSlot(slot, "running", { detail, ...(counted ? { progress: Math.round((done / total) * 100) } : {}) });
+      }
+    }
+  } finally {
+    if (!handedOver) lease.release();
+  }
 }
 
 async function chatModalities(ctx: HttpCtx, args: ImageCallArgs, modelId: string, textOutput: boolean): Promise<{ images: Buffer[]; text: string }> {
@@ -354,7 +463,7 @@ export async function generateImages(deps: ImageCallDeps, args: ImageCallArgs): 
   // Wires that return only one image per request run one request per slot, in parallel.
   // Venice edits answer with one image per request; its generate takes `variants`.
   const veniceEditing = wire === "venice-image" && args.references.length > 0 && (args.edit === true || spec.editOnly);
-  const perSlot = wire === "dashscope-async" || wire === "chat-modalities" || veniceEditing;
+  const perSlot = wire === "sdcpp-local" || wire === "dashscope-async" || wire === "chat-modalities" || veniceEditing;
   const slots: SlotResult[] = Array.from({ length: args.n }, () => ({ ok: false as const, error: "Tidak dijalankan." }));
   let text = "";
 
@@ -376,10 +485,12 @@ export async function generateImages(deps: ImageCallDeps, args: ImageCallArgs): 
     const worker = async () => {
       for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
         args.onSlot(i, "running");
-        const seed = args.params.seed !== undefined ? args.params.seed + i : undefined;
+        // A local picture always gets a known seed, so it can be made again.
+        const seed = args.params.seed !== undefined ? args.params.seed + i : wire === "sdcpp-local" ? randomInt(MAX_LOCAL_SEED) : undefined;
         try {
           let out: Buffer[];
-          if (wire === "dashscope-async") out = await dashscope(ctx, bodyFor(1, i));
+          if (wire === "sdcpp-local") out = [await localEngine(ctx, bodyFor(1), seed!, i)];
+          else if (wire === "dashscope-async") out = await dashscope(ctx, bodyFor(1, i));
           else if (wire === "venice-image") out = await venice(ctx, bodyFor(1, i), true);
           else {
             const r = await chatModalities(ctx, args, model.row.modelId, textOutput);
@@ -392,7 +503,7 @@ export async function generateImages(deps: ImageCallDeps, args: ImageCallArgs): 
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, args.n) }, worker));
+    await Promise.all(Array.from({ length: wire === "sdcpp-local" ? 1 : Math.min(CONCURRENCY, args.n) }, worker));
   } else {
     for (let i = 0; i < args.n; i++) args.onSlot(i, "running");
     try {

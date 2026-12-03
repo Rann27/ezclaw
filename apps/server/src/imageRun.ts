@@ -17,11 +17,14 @@ import { messages } from "./db/schema.js";
 import { callModel, newAccumulator } from "./provider/call.js";
 import { generateImages, type GeneratedImage, type ImageRef } from "./provider/image.js";
 import type { AssetService } from "./services/assets.js";
+import type { LocalImageService } from "./services/localImage.js";
 import { sniffImage, toDataUrl } from "./services/imageInfo.js";
 import { matchSize, tierFor } from "./services/resize.js";
 
 export interface ImageRunDeps extends AgentDeps {
   assets: AssetService;
+  /** EZClaw's own image engine; stopped with the server. */
+  localImage?: LocalImageService;
   /** Wait between polls of an async task (tests shorten it). */
   pollMs?: number;
 }

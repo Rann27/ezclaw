@@ -9,6 +9,9 @@ export interface Slot {
   assetId?: string;
   seed?: number;
   error?: string;
+  /** 0 to 100 and what is happening, from engines that report it. */
+  progress?: number;
+  detail?: string;
 }
 
 export interface LiveImageRun {
@@ -59,6 +62,8 @@ export function useImageRun(threadId: string | undefined, activeRun: { runId: st
             ...(ev.assetId ? { assetId: ev.assetId } : {}),
             ...(ev.seed !== undefined ? { seed: ev.seed } : {}),
             ...(ev.error ? { error: ev.error } : {}),
+            ...(ev.progress !== undefined ? { progress: ev.progress } : {}),
+            ...(ev.detail ? { detail: ev.detail } : {}),
           };
           // Slots arrive in order, but never leave a hole in the array.
           for (let i = 0; i < slots.length; i++) slots[i] ??= { status: "queued" };

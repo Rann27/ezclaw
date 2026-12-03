@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +28,8 @@ export interface TestContext {
   dispose(): Promise<void>;
 }
 
+const fakeEngine = fileURLToPath(new URL("./fakeEngine.mjs", import.meta.url));
+
 export function createTestContext(env: Record<string, string> = {}): TestContext {
   const tmp = mkdtempSync(join(tmpdir(), "ezclaw-test-"));
   const config = loadConfig(appRoot, {
@@ -41,7 +44,7 @@ export function createTestContext(env: Record<string, string> = {}): TestContext
   const ctx = { tmp, config, secrets } as TestContext;
   const build = () => {
     ctx.opened = openDatabase({ file: join(tmp, "ezclaw.db"), migrationsDir: config.migrationsDir });
-    ctx.services = createServices({ db: ctx.opened.db, secrets, assetsDir: join(ctx.tmp, "assets"), imagePollMs: 5, allowPrivateWeb: true, skillsDir: join(ctx.tmp, "skills") });
+    ctx.services = createServices({ db: ctx.opened.db, secrets, assetsDir: join(ctx.tmp, "assets"), imagePollMs: 5, allowPrivateWeb: true, skillsDir: join(ctx.tmp, "skills"), spawnEngine: (_exe, args, cwd) => spawn(process.execPath, [fakeEngine, ...args], { cwd, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" }) });
     ctx.app = createApp({ config, db: ctx.opened.db, dbPath: ctx.opened.file, startedAt: new Date(), services: ctx.services });
   };
   build();

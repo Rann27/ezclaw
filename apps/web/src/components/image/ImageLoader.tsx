@@ -16,6 +16,8 @@ export function ImageLoader({
   ratio = "1 / 1",
   backdropAssetId,
   className = "",
+  progress,
+  detail,
 }: {
   status: "queued" | "running";
   /** CSS aspect-ratio of the expected result; ignored when a backdrop gives the shape. */
@@ -23,6 +25,8 @@ export function ImageLoader({
   /** Edit: the image being changed, shown faded so the result's shape and content are clear. */
   backdropAssetId?: string | null;
   className?: string;
+  progress?: number;
+  detail?: string;
 }) {
   const [start] = useState(() => Date.now());
   const [now, setNow] = useState(start);
@@ -45,7 +49,12 @@ export function ImageLoader({
       <div className="absolute inset-0 grid place-items-center p-2 text-center">
         <span className="grid justify-items-center gap-1.5 rounded-sm bg-surface/85 px-3 py-2 text-dense text-fg-2">
           <span className={running ? "node node-run" : "node node-skip"} aria-hidden />
-          <span className="font-semibold text-fg">{running ? "Sedang dibuat" : "Menunggu giliran"}</span>
+          <span className="font-semibold text-fg">{running ? (detail ?? "Sedang dibuat") : "Menunggu giliran"}</span>
+          {running && progress !== undefined && (
+            <span className="img-progress" aria-hidden>
+              <span style={{ width: `${progress}%` }} />
+            </span>
+          )}
           {running && <span className="font-code text-meta text-fg-3">{elapsed(now - start)}</span>}
         </span>
       </div>

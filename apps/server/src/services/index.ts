@@ -10,6 +10,7 @@ import { AssetService } from "./assets.js";
 import { ChatService } from "./chat.js";
 import { CheckpointService } from "./checkpoints.js";
 import { ImageService } from "./image.js";
+import { LocalImageService, type SpawnEngine } from "./localImage.js";
 import { VideoService } from "./video.js";
 import { MemoryService } from "./memory.js";
 import { ProcessManager } from "../agent/processes.js";
@@ -24,6 +25,7 @@ export interface Services {
   assets: AssetService;
   image: ImageService;
   video: VideoService;
+  localImage: LocalImageService;
   harness: HarnessService;
   rules: ApprovalRules;
   memory: MemoryService;
@@ -35,7 +37,7 @@ export interface Services {
 }
 
 /** `fetchImpl` is injectable so tests can point providers at a local mock server. */
-export function createServices(opts: { db: Db; secrets: SecretStore; fetchImpl?: typeof fetch; assetsDir: string; imagePollMs?: number; skillsDir?: string; allowPrivateWeb?: boolean }): Services {
+export function createServices(opts: { db: Db; secrets: SecretStore; fetchImpl?: typeof fetch; assetsDir: string; imagePollMs?: number; skillsDir?: string; allowPrivateWeb?: boolean; spawnEngine?: SpawnEngine }): Services {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const registry = new RegistryService(opts.db, opts.secrets, fetchImpl);
   const rules = new ApprovalRules(opts.db);
@@ -46,6 +48,8 @@ export function createServices(opts: { db: Db; secrets: SecretStore; fetchImpl?:
   const skillsDir = opts.skillsDir ?? join(opts.assetsDir, "..", "skills");
   const mcp = new McpService(opts.db, opts.secrets, fetchImpl);
   const skills = new SkillService(opts.db, skillsDir, () => getSettings(opts.db).skillDirs, () => mcp.list().map((s) => s.name), fetchImpl);
+  const localImage = new LocalImageService(opts.db, registry, join(opts.assetsDir, "..", "local-image"), fetchImpl, opts.spawnEngine);
+  registry.testManaged = (id) => localImage.test(id);
   const agentDeps: AgentDeps = {
     assets,
     processes,
@@ -62,12 +66,12 @@ export function createServices(opts: { db: Db; secrets: SecretStore; fetchImpl?:
     skills,
     codexDir: () => getSettings(opts.db).codexDir,
   };
-  const runs = new RunManager(opts.db, { ...agentDeps, ...(opts.imagePollMs ? { pollMs: opts.imagePollMs } : {}) });
+  const runs = new RunManager(opts.db, { ...agentDeps, localImage, ...(opts.imagePollMs ? { pollMs: opts.imagePollMs } : {}) });
   const chat = new ChatService(opts.db, registry, runs, harness, () => getSettings(opts.db).codexDir, memory, mcp, skills);
   const image = new ImageService(opts.db, registry, runs, assets);
   const video = new VideoService(opts.db, registry, runs, assets, { ...agentDeps, ...(opts.imagePollMs ? { pollMs: opts.imagePollMs } : {}) });
   const checkpoints = new CheckpointService(opts.db, runs);
-  return { registry, runs, chat, assets, image, video, harness, rules, memory, checkpoints, processes, secrets: opts.secrets, mcp, skills };
+  return { registry, runs, chat, assets, image, video, localImage, harness, rules, memory, checkpoints, processes, secrets: opts.secrets, mcp, skills };
 }
 
 /** Startup: answers cut off by the last shutdown become errors; video jobs the provider accepted keep being waited for. */

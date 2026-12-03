@@ -7,6 +7,7 @@ export const IMAGE_WIRE_LABELS: Record<ImageWire, string> = {
   "openrouter-images": "OpenRouter Images",
   "venice-image": "Venice Image",
   "dashscope-async": "DashScope (async)",
+  "sdcpp-local": "Lokal (stable-diffusion.cpp)",
 };
 
 export const IMAGE_ROLES = ["style", "subject", "object", "palette", "composition", "background", "other"] as const;
@@ -38,6 +39,9 @@ const COMMON_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", 
 const TIERS = ["1K", "2K", "4K"];
 const FORMATS = ["png", "jpeg", "webp"];
 const QUALITIES = ["low", "medium", "high"];
+
+/** Side of the square each tier may fill, in pixels. */
+export const LOCAL_TIERS: Record<string, number> = { "1K": 1024, "1.5K": 1536, "2K": 2048 };
 
 /** Baseline for a wire before anything is known about the specific model. */
 export function defaultImageSpec(wire: ImageWire): ImageSpec {
@@ -81,6 +85,20 @@ export function defaultImageSpec(wire: ImageWire): ImageSpec {
     case "dashscope-async":
       // Async tasks make one image each, so n tasks run in parallel.
       return { ...base, sizes: ["1328*1328", "1664*928", "928*1664", "1472*1104", "1104*1472"], maxN: 4, negativePrompt: true, seed: true };
+    case "sdcpp-local":
+      // Images are made one after another: the graphics card holds one job at a time.
+      return {
+        ...base,
+        aspectRatios: ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9"],
+        resolutions: Object.keys(LOCAL_TIERS),
+        qualities: ["cepat", "biasa"],
+        maxN: 4,
+        maxInputImages: 3,
+        negativePrompt: true,
+        seed: true,
+        steps: { min: 1, max: 50, step: 1 },
+        guidance: { min: 1, max: 10, step: 0.5 },
+      };
   }
 }
 
@@ -407,6 +425,82 @@ export function dashscopeSubmitBody(i: ImageBodyInput): Record<string, unknown> 
       watermark: false,
     },
   };
+}
+
+/* ---------------------------------------------------------------- local engine */
+
+/**
+ * Pixel size of a local job: multiples of 32 within the tier's area. An edit keeps the shape of its
+ * source and is never made larger than it.
+ */
+export function localImageSize(params: ImageParams, source: { width: number; height: number } | null): { width: number; height: number } {
+  const side = LOCAL_TIERS[params.resolution ?? "1K"] ?? 1024;
+  let area = side * side;
+  let ratio = 1;
+  if (source) {
+    ratio = source.width / source.height;
+    area = Math.min(area, source.width * source.height);
+  } else {
+    const m = /^(\d+):(\d+)$/.exec(params.aspectRatio ?? "");
+    if (m) ratio = Number(m[1]) / Number(m[2]);
+  }
+  const snap = (v: number) => Math.max(256, Math.round(v / 32) * 32);
+  return { width: snap(Math.sqrt(area * ratio)), height: snap(Math.sqrt(area / ratio)) };
+}
+
+/** Steps and guidance for the chosen speed. Values set by hand win. Measured with Qwen Image 2.1. */
+export function localSampling(params: ImageParams, hasReferences: boolean): { steps: number; guidance: number } {
+  const fast = params.quality === "cepat";
+  const preset = hasReferences ? (fast ? { steps: 8, guidance: 1 } : { steps: 20, guidance: 2.5 }) : fast ? { steps: 20, guidance: 1 } : { steps: 25, guidance: 4 };
+  return { steps: params.steps ?? preset.steps, guidance: params.guidance ?? preset.guidance };
+}
+
+export function localImageBody(i: ImageBodyInput & { width: number; height: number; seed: number }): Record<string, unknown> {
+  const { steps, guidance } = localSampling(i.params, i.references.length > 0);
+  return {
+    prompt: i.prompt,
+    negative_prompt: i.params.negativePrompt ?? "",
+    width: i.width,
+    height: i.height,
+    seed: i.seed,
+    batch_count: 1,
+    ref_images: i.references,
+    sample_params: { sample_method: "euler", sample_steps: steps, guidance: { txt_cfg: guidance } },
+    // Decoding in tiles keeps large pictures within the card's memory.
+    ...(i.width * i.height > 1.5 * 1024 * 1024 ? { vae_tiling_params: { enabled: true } } : {}),
+    output_format: "png",
+  };
+}
+
+/** One diffusion model EZClaw can run itself, with the files it needs. */
+export const localImageConfigSchema = z.object({
+  /** Folder holding sd-server (stable-diffusion.cpp). */
+  engineDir: z.string().trim().min(1, "Folder mesin wajib diisi.").max(1000),
+  /** Folder holding the model, text encoder and VAE files. */
+  modelDir: z.string().trim().min(1, "Folder model wajib diisi.").max(1000),
+  /** Minutes without work before the engine is stopped and the card is freed. */
+  idleMinutes: z.number().int().min(1).max(240).default(5),
+});
+export type LocalImageConfig = z.infer<typeof localImageConfigSchema>;
+
+export interface LocalImageDetected {
+  engine: string | null;
+  /** File names without their extension; each becomes a model. */
+  models: { id: string; file: string; bytes: number }[];
+  textEncoder: string | null;
+  /** Only needed beside a GGUF text encoder. */
+  vision: string | null;
+  vae: string | null;
+  /** What is missing, in words; empty when everything is there. */
+  problems: string[];
+}
+
+export interface LocalImageStatus {
+  config: LocalImageConfig | null;
+  detected: LocalImageDetected | null;
+  endpointId: string | null;
+  /** The model loaded in a running engine, or null when it is off. */
+  running: { modelId: string; busy: boolean } | null;
 }
 
 export interface ChatImageMessage {

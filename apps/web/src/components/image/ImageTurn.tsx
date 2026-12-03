@@ -174,7 +174,7 @@ function SlotView({ slot, index, ratio, onZoom }: { slot: Slot; index: number; r
       </div>
     );
   }
-  return <ImageLoader status={slot.status === "running" ? "running" : "queued"} ratio={ratio} />;
+  return <ImageLoader status={slot.status === "running" ? "running" : "queued"} ratio={ratio} progress={slot.progress} detail={slot.detail} />;
 }
 
 function ActionButton({ icon, label, onClick, disabled, title }: { icon: ReactNode; label: string; onClick: () => void; disabled?: boolean; title?: string }) {

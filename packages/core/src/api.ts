@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { localImageConfigSchema } from "./image.js";
 
 /** Header carrying the per-launch session token on every /api request. */
 export const TOKEN_HEADER = "x-ezclaw-token";
@@ -42,6 +43,8 @@ export const settingsSchema = z.object({
   webSearchProvider: z.enum(["brave", "tavily", "exa"]).nullable(),
   /** Extra folders that hold skills (each skill is a folder with SKILL.md), besides EZClaw's own. */
   skillDirs: z.array(z.string().max(1000)).max(10),
+  /** Image model EZClaw runs itself; set on its own page, which also checks the files. */
+  localImage: localImageConfigSchema.nullable(),
 });
 
 export const WEB_SEARCH_PROVIDERS = ["brave", "tavily", "exa"] as const;
@@ -49,10 +52,10 @@ export type WebSearchProvider = (typeof WEB_SEARCH_PROVIDERS)[number];
 export const WEB_SEARCH_LABELS: Record<WebSearchProvider, string> = { brave: "Brave Search", tavily: "Tavily", exa: "Exa" };
 export type Settings = z.infer<typeof settingsSchema>;
 
-export const settingsPatchSchema = settingsSchema.partial().strict();
+export const settingsPatchSchema = settingsSchema.omit({ localImage: true }).partial().strict();
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 
-export const DEFAULT_SETTINGS: Settings = { theme: "system", defaultModels: {}, autoRetryRejectedParams: true, codexDir: null, webSearchProvider: null, skillDirs: [] };
+export const DEFAULT_SETTINGS: Settings = { theme: "system", defaultModels: {}, autoRetryRejectedParams: true, codexDir: null, webSearchProvider: null, skillDirs: [], localImage: null };
 
 export interface HealthResponse {
   ok: true;

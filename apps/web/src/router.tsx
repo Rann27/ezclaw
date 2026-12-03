@@ -9,6 +9,7 @@ const ImagePage = lazyRouteComponent(() => import("./pages/ImagePage"), "ImagePa
 const EndpointsPage = lazyRouteComponent(() => import("./pages/settings/EndpointsPage"), "EndpointsPage");
 const GeneralPage = lazyRouteComponent(() => import("./pages/settings/GeneralPage"), "GeneralPage");
 const HarnessPage = lazyRouteComponent(() => import("./pages/settings/HarnessPage"), "HarnessPage");
+const LocalImagePage = lazyRouteComponent(() => import("./pages/settings/LocalImagePage"), "LocalImagePage");
 const MemoryPage = lazyRouteComponent(() => import("./pages/settings/MemoryPage"), "MemoryPage");
 const McpPage = lazyRouteComponent(() => import("./pages/settings/McpPage"), "McpPage");
 const SkillsPage = lazyRouteComponent(() => import("./pages/settings/SkillsPage"), "SkillsPage");
@@ -97,6 +98,7 @@ const settingsIndex = createRoute({ getParentRoute: () => settingsRoute, path: "
 const settingsEndpoints = createRoute({ getParentRoute: () => settingsRoute, path: "endpoints", component: EndpointsPage });
 const settingsModels = createRoute({ getParentRoute: () => settingsRoute, path: "models", component: ModelsPage });
 const settingsHarness = createRoute({ getParentRoute: () => settingsRoute, path: "harness", component: HarnessPage });
+const settingsLocalImage = createRoute({ getParentRoute: () => settingsRoute, path: "local-image", component: LocalImagePage });
 const settingsMemory = createRoute({ getParentRoute: () => settingsRoute, path: "memory", component: MemoryPage });
 const settingsMcp = createRoute({ getParentRoute: () => settingsRoute, path: "mcp", component: McpPage });
 const settingsSkills = createRoute({ getParentRoute: () => settingsRoute, path: "skills", component: SkillsPage });
@@ -109,7 +111,7 @@ const routeTree = rootRoute.addChildren([
   editRoute,
   videoRoute,
   libraryRoute,
-  settingsRoute.addChildren([settingsIndex, settingsEndpoints, settingsModels, settingsHarness, settingsMemory, settingsMcp, settingsSkills]),
+  settingsRoute.addChildren([settingsIndex, settingsEndpoints, settingsModels, settingsLocalImage, settingsHarness, settingsMemory, settingsMcp, settingsSkills]),
 ]);
 
 export const router = createRouter({ routeTree, defaultPendingComponent: RoutePending });

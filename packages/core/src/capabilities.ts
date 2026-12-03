@@ -100,8 +100,9 @@ export type ExtraParamSpec = z.infer<typeof extraParamSchema>;
  *  - openrouter-images: OpenRouter's /images with `input_references`.
  *  - venice-image: Venice /image/generate and /image/edit (edit takes one image).
  *  - dashscope-async: Alibaba DashScope task submit, then polling.
+ *  - sdcpp-local: stable-diffusion.cpp's job API on a server EZClaw starts itself (Qwen Image 2.1).
  */
-export const IMAGE_WIRES = ["chat-modalities", "openai-images", "openrouter-images", "venice-image", "dashscope-async"] as const;
+export const IMAGE_WIRES = ["chat-modalities", "openai-images", "openrouter-images", "venice-image", "dashscope-async", "sdcpp-local"] as const;
 export const imageWireSchema = z.enum(IMAGE_WIRES);
 export type ImageWire = z.infer<typeof imageWireSchema>;
 

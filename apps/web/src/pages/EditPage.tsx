@@ -343,7 +343,7 @@ export function EditPage() {
                       ) : s.status === "done" && s.assetId ? (
                         <AssetImage assetId={s.assetId} alt={`Hasil ${i + 1}`} natural className="rounded-md" />
                       ) : (
-                        <ImageLoader status={s.status === "running" ? "running" : "queued"} backdropAssetId={target} />
+                        <ImageLoader status={s.status === "running" ? "running" : "queued"} backdropAssetId={target} progress={"progress" in s ? s.progress : undefined} detail={"detail" in s ? s.detail : undefined} />
                       )}
                     </li>
                   ))}

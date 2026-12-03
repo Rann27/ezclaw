@@ -1,11 +1,12 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { BooksIcon, BrainIcon, CirclesThreePlusIcon, CpuIcon, GearSixIcon, PlugsConnectedIcon, SlidersHorizontalIcon } from "@phosphor-icons/react";
+import { BooksIcon, BrainIcon, CirclesThreePlusIcon, CpuIcon, GearSixIcon, ImageSquareIcon, PlugsConnectedIcon, SlidersHorizontalIcon } from "@phosphor-icons/react";
 
 const TABS = [
   { to: "/settings", label: "Umum", icon: GearSixIcon, exact: true },
   { to: "/settings/endpoints", label: "Endpoint", icon: PlugsConnectedIcon, exact: false },
   { to: "/settings/models", label: "Model", icon: CpuIcon, exact: false },
+  { to: "/settings/local-image", label: "Gambar lokal", icon: ImageSquareIcon, exact: false },
   { to: "/settings/harness", label: "Harness", icon: SlidersHorizontalIcon, exact: false },
   { to: "/settings/memory", label: "Memori", icon: BrainIcon, exact: false },
   { to: "/settings/mcp", label: "MCP", icon: CirclesThreePlusIcon, exact: false },
@@ -33,6 +34,7 @@ export function SettingsLayout() {
             <Link
               key={tab.to}
               to={tab.to}
+              activeOptions={{ exact: tab.exact }}
               aria-current={active ? "page" : undefined}
               className="settings-tab"
             >
