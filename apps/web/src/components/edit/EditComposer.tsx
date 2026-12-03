@@ -256,7 +256,7 @@ export function EditComposer(p: Props) {
       />
 
       <details className="rounded-sm bg-sunken px-2 py-1.5">
-        <summary className="cursor-pointer text-dense font-semibold text-fg-2">{p.manual !== null ? "Prompt diubah manual" : "Lihat atau ubah prompt yang akan dikirim"}</summary>
+        <summary className="cursor-pointer text-dense font-semibold text-fg-2">{p.manual !== null ? "Prompt diubah manual, jadi instruksi di atas tidak dipakai" : "Lihat atau ubah prompt yang akan dikirim"}</summary>
         <div className="mt-2 grid gap-2">
           <label htmlFor={`${uid}-compiled`} className="text-meta font-semibold text-fg-2">
             Prompt hasil kompilasi

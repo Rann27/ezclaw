@@ -1,4 +1,4 @@
-import type { ModelDto, SendMessageResponse, ThreadDetailDto, VideoParams, VideoQuoteResponse } from "@ezclaw/core";
+import type { MessageDto, ModelDto, SendMessageResponse, ThreadDetailDto, VideoParams, VideoQuoteResponse } from "@ezclaw/core";
 import { ArrowDownIcon } from "@phosphor-icons/react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
@@ -14,6 +14,7 @@ import { VideoComposer, type Frames } from "../components/video/VideoComposer";
 import { VideoInspector } from "../components/video/VideoInspector";
 import { AssistantTurn, UserTurn, VideoEmptyIcon, type ResendRequest } from "../components/video/VideoTurn";
 import { useVideoRun } from "../components/video/useVideoRun";
+import { moveDraft, useComposerDraft } from "../lib/composerDraft";
 import { keys, useEndpoints, useModelProfile, useModels, useSettings, useThread } from "../lib/queries";
 
 const LAST_MODEL_KEY = "ezclaw.lastVideoModel";
@@ -31,6 +32,19 @@ interface Draft {
   params: VideoParams;
 }
 
+interface Typed {
+  text: string;
+  frames: Frames;
+}
+const draftKey = (threadId: string | undefined) => `video:${threadId ?? "new"}`;
+
+function lastTyped(messages: MessageDto[] | undefined): Typed {
+  const last = messages?.findLast((m) => m.role === "user");
+  const frames: Frames = {};
+  for (const p of last?.parts ?? []) if (p.type === "image") frames[p.role === "end_frame" ? "end" : "start"] = p.assetId;
+  return { text: last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("") ?? "", frames };
+}
+
 export function VideoPage() {
   const search = useSearch({ strict: false }) as { t?: string; start?: string };
   const threadId = search.t;
@@ -46,8 +60,8 @@ export function VideoPage() {
 
   const [draft, setDraft] = useState<Draft>({ modelId: null, params: {} });
   const userEdited = useRef(false);
-  const [text, setText] = useState("");
-  const [frames, setFrames] = useState<Frames>(() => (search.start ? { start: search.start } : {}));
+  const sent = useMemo(() => lastTyped(thread.data?.messages), [thread.data?.messages]);
+  const [{ text, frames }, setTyped] = useComposerDraft<Typed>(draftKey(threadId), sent);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [profileFor, setProfileFor] = useState<string | null>(null);
   const [logFor, setLogFor] = useState<string | null>(null);
@@ -73,10 +87,10 @@ export function VideoPage() {
   // "Make a video" from an image elsewhere arrives as ?start=<asset>.
   useEffect(() => {
     if (search.start) {
-      setFrames({ start: search.start });
+      setTyped({ frames: { start: search.start } });
       setFocusSignal((n) => n + 1);
     }
-  }, [search.start]);
+  }, [search.start, setTyped]);
 
   const modelList = models.data?.models;
   const videoModels = useMemo(() => (modelList ?? []).filter((m) => m.kind === "video"), [modelList]);
@@ -133,6 +147,7 @@ export function VideoPage() {
         await qc.fetchQuery({ queryKey: keys.thread(threadIdNow), queryFn: () => api<ThreadDetailDto>(`/threads/${threadIdNow}`), staleTime: 0 });
         void qc.invalidateQueries({ queryKey: ["threads"] });
         if (res.assistantMessageId) attach(res.runId, res.assistantMessageId, threadIdNow);
+        if (!threadId) moveDraft(draftKey(undefined), draftKey(threadIdNow));
         if (!threadId || search.start) void navigate({ to: "/video", search: { t: threadIdNow } });
         stick.current = true;
       } catch (err) {
@@ -145,14 +160,12 @@ export function VideoPage() {
 
   const sendFromComposer = useCallback(async () => {
     await send({ text, params: draft.params, ...(frames.start ? { startFrame: frames.start } : {}), ...(frames.end ? { endFrame: frames.end } : {}) });
-    setText("");
-    setFrames({});
   }, [draft.params, frames, send, text]);
 
   const useFrame = useCallback((assetId: string) => {
-    setFrames({ start: assetId });
+    setTyped({ frames: { start: assetId } });
     setFocusSignal((n) => n + 1);
-  }, []);
+  }, [setTyped]);
 
   const scrollToEnd = useCallback(() => {
     const el = scroller.current;
@@ -244,9 +257,9 @@ export function VideoPage() {
           running={running}
           keyMissing={keyMissing}
           text={text}
-          onText={setText}
+          onText={(t) => setTyped({ text: t })}
           frames={frames}
-          onFrames={setFrames}
+          onFrames={(f) => setTyped({ frames: f })}
           params={draft.params}
           onParams={(p) => update({ params: p })}
           onSend={sendFromComposer}

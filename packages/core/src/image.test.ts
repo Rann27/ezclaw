@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   chatImageBody,
   buildVersions,
+  lastEditRequest,
   compileEditPrompt,
   compileReferencePrompt,
   dashscopeRoot,
@@ -192,5 +193,39 @@ describe("buildVersions", () => {
 
   it("ignores turns that are not edits", () => {
     expect(buildVersions([{ id: "u", role: "user", status: "complete", createdAt: "", image: null, parts: [] }])).toEqual([]);
+  });
+});
+
+describe("lastEditRequest", () => {
+  const ask = (text: string, target: string, refs: { assetId: string; role: string }[] = []) => ({
+    role: "user",
+    image: null,
+    parts: [{ type: "text", text }, { type: "image", assetId: target, role: "target" }, ...refs.map((r) => ({ type: "image", ...r }))],
+  });
+  const answer = (prompt: string, sentPrompt: string) => ({ role: "assistant", parts: [], image: { prompt, sentPrompt, keep: ["face" as const] } });
+
+  it("gives back everything of the last edit, also when it failed", () => {
+    expect(lastEditRequest([ask("warnai", "a", [{ assetId: "r", role: "style" }]), answer("warnai", "Instruction: warnai")])).toEqual({
+      text: "warnai",
+      manual: null,
+      target: "a",
+      references: [{ assetId: "r", role: "style" }],
+      keep: ["face"],
+    });
+    expect(lastEditRequest([])).toBeNull();
+  });
+
+  it("works before the answer has its details", () => {
+    expect(lastEditRequest([ask("warnai", "a"), { role: "assistant", parts: [], image: null }])).toMatchObject({ text: "warnai", manual: null, keep: [] });
+  });
+
+  it("looks past a repeated version to the request it repeats", () => {
+    const thread = [ask("warnai", "a"), answer("warnai", "Instruction: warnai"), ask("Instruction: warnai", "a"), answer("Instruction: warnai", "Instruction: warnai")];
+    expect(lastEditRequest(thread)).toMatchObject({ text: "warnai", manual: null });
+  });
+
+  it("keeps a prompt written by hand apart from the instruction", () => {
+    const thread = [ask("warnai", "a"), answer("warnai", "Instruction: warnai"), ask("tulisanku", "b"), answer("tulisanku", "tulisanku")];
+    expect(lastEditRequest(thread)).toMatchObject({ text: "warnai", manual: "tulisanku", target: "b" });
   });
 });

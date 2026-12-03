@@ -1,4 +1,4 @@
-import type { ImageParams, ImageReference, ModelDto, SendMessageResponse, ThreadDetailDto } from "@ezclaw/core";
+import type { ImageParams, ImageReference, ImageRole, MessageDto, ModelDto, SendMessageResponse, ThreadDetailDto } from "@ezclaw/core";
 import { ArrowDownIcon, ImageIcon } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
@@ -7,6 +7,7 @@ import { api } from "../api";
 import { Dialog } from "../components/Dialog";
 import { ModelPickerDialog } from "../components/ModelPicker";
 import { ratioFromParams } from "../components/image/ImageLoader";
+import { moveDraft, useComposerDraft } from "../lib/composerDraft";
 import { newImageParams, withSafeModePref } from "../lib/imageDefaults";
 import { ProfileDialog } from "../components/ProfileDialog";
 import { ThreadHeader } from "../components/ThreadHeader";
@@ -33,6 +34,20 @@ interface Draft {
   params: ImageParams;
 }
 
+interface Typed {
+  text: string;
+  references: ImageReference[];
+}
+const draftKey = (threadId: string | undefined) => `image:${threadId ?? "new"}`;
+
+function lastTyped(messages: MessageDto[] | undefined): Typed {
+  const last = messages?.findLast((m) => m.role === "user");
+  return {
+    text: last?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("") ?? "",
+    references: last?.parts.flatMap((p) => (p.type === "image" ? [{ assetId: p.assetId, ...(p.role ? { role: p.role as ImageRole } : {}) }] : [])) ?? [],
+  };
+}
+
 export function ImagePage() {
   const search = useSearch({ strict: false }) as { t?: string };
   const threadId = search.t;
@@ -48,8 +63,8 @@ export function ImagePage() {
 
   const [draft, setDraft] = useState<Draft>(() => ({ modelId: null, params: newImageParams() }));
   const userEdited = useRef(false);
-  const [text, setText] = useState("");
-  const [references, setReferences] = useState<ImageReference[]>([]);
+  const sent = useMemo(() => lastTyped(thread.data?.messages), [thread.data?.messages]);
+  const [{ text, references }, setTyped] = useComposerDraft<Typed>(draftKey(threadId), sent);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [profileFor, setProfileFor] = useState<string | null>(null);
   const [logFor, setLogFor] = useState<string | null>(null);
@@ -115,7 +130,10 @@ export function ImagePage() {
         await qc.fetchQuery({ queryKey: keys.thread(threadIdNow), queryFn: () => api<ThreadDetailDto>(`/threads/${threadIdNow}`), staleTime: 0 });
         void qc.invalidateQueries({ queryKey: ["threads"] });
         if (res.assistantMessageId) attach(res.runId, res.assistantMessageId, threadIdNow);
-        if (!threadId) void navigate({ to: "/image", search: { t: threadIdNow } });
+        if (!threadId) {
+          moveDraft(draftKey(undefined), draftKey(threadIdNow));
+          void navigate({ to: "/image", search: { t: threadIdNow } });
+        }
         stick.current = true;
       } catch (err) {
         setSendError(err instanceof Error ? err.message : "Gagal mengirim.");
@@ -127,14 +145,12 @@ export function ImagePage() {
 
   const sendFromComposer = useCallback(async () => {
     await run({ text, exact: false, references, params: draft.params });
-    setText("");
-    setReferences([]);
   }, [draft.params, references, run, text]);
 
   const useAsReference = useCallback((assetId: string) => {
-    setReferences((r) => (r.some((x) => x.assetId === assetId) ? r : [...r, { assetId }]));
+    setTyped(({ references: r }) => ({ references: r.some((x) => x.assetId === assetId) ? r : [...r, { assetId }] }));
     setFocusSignal((n) => n + 1);
-  }, []);
+  }, [setTyped]);
 
   /* ---------------------------------------------------------------- scrolling */
   const scrollToEnd = useCallback(() => {
@@ -249,9 +265,9 @@ export function ImagePage() {
           running={running}
           keyMissing={keyMissing}
           text={text}
-          onText={setText}
+          onText={(t) => setTyped({ text: t })}
           references={references}
-          onReferences={setReferences}
+          onReferences={(r) => setTyped({ references: r })}
           params={draft.params}
           onParams={(p) => update({ params: p })}
           onSend={sendFromComposer}

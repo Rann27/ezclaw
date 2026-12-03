@@ -319,6 +319,50 @@ export function buildVersions(messages: { id: string; role: string; parts: { typ
   return versions;
 }
 
+/** What the owner last asked for in an Edit thread, to fill the composer with when the thread is opened. */
+export function lastEditRequest(messages: { role: string; parts: { type: string; text?: string; assetId?: string; role?: string }[]; image: { prompt: string; sentPrompt: string; keep?: KeepId[] } | null }[]): {
+  text: string;
+  /** Set when the prompt was written by hand instead of built from the template. */
+  manual: string | null;
+  target: string | null;
+  references: { assetId: string; role?: ImageRole }[];
+  keep: KeepId[];
+} | null {
+  const textOf = (m: (typeof messages)[number]) => m.parts.flatMap((p) => (p.type === "text" ? [p.text ?? ""] : [])).join("");
+  let manual: string | null = null;
+  let found: (typeof messages)[number] | null = null;
+  let answer: (typeof messages)[number] | undefined;
+  let text = "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== "user") continue;
+    const typed = textOf(m);
+    // Repeating a version sends its full prompt again; the request it repeats is the one to show.
+    if (messages.slice(0, i).some((x) => x.image?.sentPrompt === typed)) continue;
+    const reply = messages[i + 1];
+    // The template always adds to the instruction, so a prompt sent unchanged was written by hand.
+    const asIs = !!reply?.image && reply.image.prompt === reply.image.sentPrompt;
+    if (!found) {
+      found = m;
+      answer = reply;
+      manual = asIs ? typed : null;
+    }
+    if (!asIs) {
+      text = typed;
+      break;
+    }
+  }
+  if (!found) return null;
+  const images = found.parts.flatMap((p) => (p.type === "image" && p.assetId ? [{ assetId: p.assetId, role: p.role }] : []));
+  return {
+    text,
+    manual,
+    target: images.find((p) => p.role === "target")?.assetId ?? null,
+    references: images.filter((p) => p.role !== "target").map((p) => ({ assetId: p.assetId, ...(p.role ? { role: p.role as ImageRole } : {}) })),
+    keep: answer?.image?.keep ?? [],
+  };
+}
+
 /* ------------------------------------------------------------------ wire bodies */
 
 export interface ImageBodyInput {

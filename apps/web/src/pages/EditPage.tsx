@@ -1,4 +1,4 @@
-import { IMAGE_ROLE_LABELS, IMAGE_WIRE_LABELS, KEEP_LABELS, buildVersions, compileEditPrompt, type ImageParams, type ImageReference, type KeepId, type ModelDto, type SendMessageResponse, type ThreadDetailDto } from "@ezclaw/core";
+import { IMAGE_ROLE_LABELS, IMAGE_WIRE_LABELS, KEEP_LABELS, buildVersions, compileEditPrompt, lastEditRequest, type ImageParams, type ImageReference, type KeepId, type ModelDto, type SendMessageResponse, type ThreadDetailDto } from "@ezclaw/core";
 import { ArrowsLeftRightIcon, CodeIcon, DownloadSimpleIcon, ImageIcon, SwapIcon } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
@@ -17,6 +17,7 @@ import { AssetImage } from "../components/image/AssetImage";
 import { ImageInspector } from "../components/image/ImageInspector";
 import { ImageLoader } from "../components/image/ImageLoader";
 import { useImageRun } from "../components/image/useImageRun";
+import { moveDraft, useComposerDraft } from "../lib/composerDraft";
 import { downloadAsset, uploadAsset, ACCEPTED_IMAGE_TYPES } from "../lib/assets";
 import { canEdit, keys, useEndpoints, useModelProfile, useModels, useSettings, useThread } from "../lib/queries";
 import { newImageParams, withSafeModePref } from "../lib/imageDefaults";
@@ -40,6 +41,15 @@ interface EditRequest {
   params: ImageParams;
 }
 
+interface EditDraft {
+  text: string;
+  manual: string | null;
+  references: EditRef[];
+  keep: KeepId[];
+}
+const EMPTY_DRAFT: EditDraft = { text: "", manual: null, references: [], keep: [] };
+const draftKey = (threadId: string | undefined) => `edit:${threadId ?? "new"}`;
+
 export function EditPage() {
   const search = useSearch({ strict: false }) as { t?: string; target?: string };
   const threadId = search.t;
@@ -57,10 +67,6 @@ export function EditPage() {
   const [params, setParams] = useState<ImageParams>({});
   const userEdited = useRef(false);
   const [target, setTarget] = useState<string | null>(search.target ?? null);
-  const [text, setText] = useState("");
-  const [references, setReferences] = useState<EditRef[]>([]);
-  const [keep, setKeep] = useState<KeepId[]>([]);
-  const [manual, setManual] = useState<string | null>(null);
   const [uploading, setUploading] = useState(0);
   const [sendError, setSendError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -77,6 +83,8 @@ export function EditPage() {
 
   const messages = thread.data?.messages ?? [];
   const versions = useMemo(() => buildVersions(messages), [messages]);
+  const lastRequest = useMemo(() => lastEditRequest(messages), [messages]);
+  const [{ text, manual, references, keep }, setDraft] = useComposerDraft<EditDraft>(draftKey(threadId), lastRequest ?? EMPTY_DRAFT);
 
   /* ----------------------------------------------------- draft initialisation */
   const loadedThread = thread.data?.id;
@@ -84,17 +92,19 @@ export function EditPage() {
     userEdited.current = false;
     lastSeenResult.current = null;
     setSendError(null);
-    setManual(null);
     if (thread.data) {
       setModelId(thread.data.modelId);
       setParams(withSafeModePref(thread.data.imageParams));
+      // After a failed or stopped edit, the image to edit is still the one that was sent.
+      const last = [...messages].reverse().find((m) => m.role === "assistant");
+      if (last && !last.parts.some((p) => p.type === "image") && lastRequest?.target) {
+        lastSeenResult.current = latestResult;
+        setTarget(lastRequest.target);
+      }
     } else if (!threadId) {
       setModelId(null);
       setParams(newImageParams());
       setTarget(search.target ?? null);
-      setReferences([]);
-      setKeep([]);
-      setText("");
     }
     // Re-run only when the thread being shown changes, not on every refetch of the same thread.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,11 +168,11 @@ export function EditPage() {
       }
       if (rest.length > 0) {
         if (!spec || maxRefs === 0) error ??= "Model ini tidak menerima gambar referensi, jadi gambar tambahan tidak dipakai.";
-        else setReferences((r) => [...r, ...rest.filter((id) => !r.some((x) => x.assetId === id)).map((assetId) => ({ assetId }))]);
+        else setDraft((d) => ({ references: [...d.references, ...rest.filter((id) => !d.references.some((x) => x.assetId === id)).map((assetId) => ({ assetId }))] }));
       }
       return error;
     },
-    [maxRefs, spec, target],
+    [maxRefs, setDraft, spec, target],
   );
 
   /* ------------------------------------------------------------------ sending */
@@ -192,7 +202,10 @@ export function EditPage() {
         await qc.fetchQuery({ queryKey: keys.thread(now), queryFn: () => api<ThreadDetailDto>(`/threads/${now}`), staleTime: 0 });
         void qc.invalidateQueries({ queryKey: ["threads"] });
         if (res.assistantMessageId) attach(res.runId, res.assistantMessageId, now);
-        if (!threadId) void navigate({ to: "/edit", search: { t: now } });
+        if (!threadId) {
+          moveDraft(draftKey(undefined), draftKey(now));
+          void navigate({ to: "/edit", search: { t: now } });
+        }
       } catch (err) {
         setSendError(err instanceof Error ? err.message : "Gagal mengirim.");
         throw err;
@@ -216,9 +229,6 @@ export function EditPage() {
     if (!target) return;
     const sendRefs = references.flatMap((r) => (r.role ? [{ assetId: r.assetId, role: r.role }] : []));
     await run({ text: manual ?? text, exact: manual !== null, target, references: sendRefs, keep, params });
-    setText("");
-    setManual(null);
-    setReferences([]);
   }, [keep, manual, params, references, run, target, text]);
 
   /* ----------------------------------------------------------------- rendering */
@@ -406,11 +416,11 @@ export function EditPage() {
           running={running}
           keyMissing={keyMissing}
           text={text}
-          onText={setText}
+          onText={(t) => setDraft({ text: t })}
           references={references}
-          onReferences={setReferences}
+          onReferences={(r) => setDraft({ references: r })}
           keep={keep}
-          onKeep={setKeep}
+          onKeep={(k) => setDraft({ keep: k })}
           params={params}
           onParams={(p) => {
             touch();
@@ -418,7 +428,7 @@ export function EditPage() {
           }}
           compiled={compiled}
           manual={manual}
-          onManual={setManual}
+          onManual={(m) => setDraft({ manual: m })}
           onAddFiles={(f) => addImages(f, false)}
           uploading={uploading}
           onSend={sendFromComposer}
