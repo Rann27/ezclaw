@@ -324,6 +324,7 @@ const LOCAL_STAGES: Record<string, string> = {
   encoding: "Menyimpan",
 };
 const MAX_LOCAL_SEED = 2 ** 31 - 1;
+const LOCAL_MEMORY_ERROR = /RAM graph capacity|weight preparation|prompt encoding failed|alloc|out of memory/i;
 
 /**
  * The noise seed of a local edit. Reusing the seed that made the source picture ruins the result
@@ -397,7 +398,15 @@ async function localEngine(ctx: HttpCtx, body: ImageBodyInput, seed: number, slo
       }
       if (state.status === "failed" || state.status === "cancelled") {
         const message = asRecord(state.error)?.message;
-        throw new ProviderError(`Mesin gambar lokal gagal: ${typeof message === "string" ? message : "tanpa keterangan"}. Kalau VRAM penuh, turunkan resolusi atau tutup program lain yang memakai GPU.`);
+        const said = `${typeof message === "string" ? message : ""} ${lease.errors()}`.trim() || "tanpa keterangan";
+        // Windows counts graphics memory against its virtual memory too, so this happens with a free card and free RAM.
+        const memory = LOCAL_MEMORY_ERROR.test(said);
+        if (memory) lease.discard();
+        throw new ProviderError(
+          memory
+            ? `Memori virtual Windows habis saat memuat model, walaupun RAM dan VRAM terlihat lega. Tutup program berat seperti Photoshop, atau perbesar page file, lalu coba lagi. Pesan mesin: ${said}`
+            : `Mesin gambar lokal gagal: ${said}`,
+        );
       }
       const p = asRecord(state.progress);
       const stage = typeof p?.stage === "string" ? p.stage : "";

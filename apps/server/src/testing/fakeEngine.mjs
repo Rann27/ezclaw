@@ -43,6 +43,10 @@ createServer(async (req, res) => {
     console.error("[E] CUDA out of memory");
     process.exit(3);
   }
+  if (job.prompt.includes("penuh")) {
+    console.error("[E] RAM graph capacity exceeded. Requested 0 bytes");
+    return setTimeout(() => json(200, { ...job, status: "failed", error: { message: "line 51, column 21: prompt encoding failed" } }), 60);
+  }
   if (job.prompt.includes("gagal")) return json(200, { ...job, status: "failed", error: { message: "generate_image returned empty results" } });
   if (job.status === "generating" && !job.prompt.includes("lambat") && job.polls > 2) job.status = "completed";
   json(200, { ...job, progress: { stage: "sampling", completed: job.polls, total: 4 }, result: job.status === "completed" ? { images: [{ b64_json: PNG }] } : null });

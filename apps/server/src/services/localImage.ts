@@ -43,6 +43,10 @@ export interface EngineLease {
   key: string;
   /** Why the engine died, or null while it runs. */
   failure: () => string | null;
+  /** The errors the engine printed since the job began. */
+  errors: () => string;
+  /** Switches the engine off on release, so everything it held is given back. */
+  discard: () => void;
   release: () => void;
 }
 
@@ -197,8 +201,10 @@ export class LocalImageService {
     this.busy = true;
     if (this.idle) clearTimeout(this.idle);
     this.idle = null;
+    let discard = false;
     const release = () => {
       this.busy = false;
+      if (discard) this.stop();
       const minutes = getSettings(this.db).localImage?.idleMinutes ?? 5;
       if (this.idle) clearTimeout(this.idle);
       this.idle = setTimeout(() => !this.busy && this.stop(), minutes * 60_000);
@@ -207,7 +213,14 @@ export class LocalImageService {
     };
     try {
       const run = await this.ensure(modelId, signal);
-      return { baseUrl: run.baseUrl, key: run.key, failure: () => (run.exited ? tail(run.log) || "Mesin berhenti tanpa pesan." : null), release };
+      // Only what this job prints matters from here on.
+      run.log = "";
+      return {
+        errors: () => (/\[E\]/.test(run.log) ? tail(run.log) : ""),
+        discard: () => (discard = true),
+        baseUrl: run.baseUrl,
+        key: run.key,
+        failure: () => (run.exited ? tail(run.log) || "Mesin berhenti tanpa pesan." : null), release };
     } catch (err) {
       release();
       throw err;

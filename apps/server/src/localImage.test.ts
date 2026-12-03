@@ -118,6 +118,12 @@ describe("local image engine", () => {
       return message(t.id, res.assistantMessageId);
     };
     expect((await run(noct.id, "gagal")).error).toContain("empty results");
+    expect((await ctx.json<LocalImageStatus>("/api/local-image")).running).not.toBeNull();
+    const full = (await run(noct.id, "penuh")).error;
+    expect(full).toContain("Memori virtual Windows habis");
+    expect(full).toContain("RAM graph capacity exceeded");
+    // Switched off, so what it held is free again.
+    expect((await ctx.json<LocalImageStatus>("/api/local-image")).running).toBeNull();
     expect((await run(noct.id, "mati")).error).toContain("out of memory");
     expect((await run(models.find((m) => m.modelId === "rusak")!.id, "x")).error).toContain("gagal menyala");
     expect((await run(noct.id, "kucing")).status).toBe("complete");
